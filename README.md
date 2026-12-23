@@ -365,7 +365,7 @@ to, so the folder explains itself to whoever is doing the uploading.
 | `RATE_LIMIT_WINDOW_MS`  | `60000` | Rate-limit window                           |
 | `RATE_LIMIT_MAX`        | `30`    | Max requests per window per IP              |
 | `SUPABASE_URL`          | none    | Supabase project URL                        |
-| `SUPABASE_ANON_KEY`     | none    | Public key handed to the browser for chat and `/admin` |
-| `SUPABASE_SERVICE_ROLE_KEY` | none | Secret key, server side only                |
+| `SUPABASE_PUBLISHABLE_KEY` | none | Browser key, `sb_publishable_...`, handed to the page for chat and `/admin`. The legacy `SUPABASE_ANON_KEY` is still accepted |
+| `SUPABASE_SECRET_KEY`   | none    | Server key, `sb_secret_...`, server side only. Without it the server cannot write or verify an admin, so mail replies and quotations refuse. The legacy `SUPABASE_SERVICE_ROLE_KEY` is still accepted |
 | `SITE_URL`              | none    | This deployment's own origin. Only a logo at an absolute URL reaches a mail client, so without it a quotation prints its typeset wordmark. Vercel's own `VERCEL_URL` is read too |
 | `COMPANY_NAME`          | `VMAX Machine Ltd` | The name on the letterhead and beside the sending address |

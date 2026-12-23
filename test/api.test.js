@@ -882,6 +882,75 @@ async function withApp(env, fn) {
     sb.close();
   }
 
+  /* ---- 19. the 2027 keys: publishable + secret, no legacy name in sight ---- */
+  {
+    const sb = await mock.start({});
+    const sbUrl = `http://127.0.0.1:${sb.address().port}`;
+    const realFetch = global.fetch;
+
+    const staff = await (async () => {
+      await realFetch(`${sbUrl}/auth/v1/signup`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: mock.ANON_KEY },
+        body: JSON.stringify({ email: 'desk@vmax.test', password: 'pw' }),
+      });
+      const res = await realFetch(`${sbUrl}/auth/v1/token?grant_type=password`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: mock.ANON_KEY },
+        body: JSON.stringify({ email: 'desk@vmax.test', password: 'pw' }),
+      });
+      return res.json();
+    })();
+    sb.db.admins.rows.push({ user_id: staff.user.id, email: staff.user.email });
+
+    const sentMail = [];
+    global.fetch = async (url, init) => {
+      if (String(url).startsWith('https://api.resend.com/')) {
+        sentMail.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ id: 'r1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return realFetch(url, init);
+    };
+
+    // Supabase retires the anon and service_role JWTs in early 2027. A project
+    // created now has only sb_publishable_ / sb_secret_ keys, so every legacy
+    // name is cleared here: if the resolver ever stops accepting the new
+    // spellings, this fails instead of a deployment failing in 2027.
+    await withApp(
+      {
+        SUPABASE_URL: sbUrl,
+        SUPABASE_ANON_KEY: '', NEXT_PUBLIC_SUPABASE_ANON_KEY: '', VITE_SUPABASE_ANON_KEY: '',
+        SUPABASE_SERVICE_ROLE_KEY: '', SUPABASE_SERVICE_KEY: '',
+        SUPABASE_PUBLISHABLE_KEY: mock.ANON_KEY,
+        SUPABASE_SECRET_KEY: mock.SERVICE_KEY,
+        RESEND_API_KEY: 'test-key', FORM_FROM: 'VMAX Machine Ltd <contact@vmax.test>',
+      },
+      async (base) => {
+        const health = await req(base, 'GET', '/api/health');
+        assert.strictEqual(health.body.config.supabaseAnonKey, true, 'the publishable key is seen as the browser key');
+        assert.strictEqual(health.body.config.supabaseServiceRoleKey, true, 'the secret key is seen as the server key');
+        assert.strictEqual(health.body.storage, 'supabase', 'and storage is the database, not the filesystem');
+
+        const pub = await req(base, 'GET', '/api/public-config');
+        assert.strictEqual(pub.body.supabaseAnonKey, mock.ANON_KEY, 'the browser is handed the publishable key');
+
+        const quote = {
+          customerName: 'Ada', customerEmail: 'ada@example.com',
+          lineItems: [{ description: 'A loader', quantity: 1, unit_price: 112500 }],
+        };
+        const send = await fetch(base + '/api/quotations/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staff.access_token}` },
+          body: JSON.stringify(quote),
+        });
+        assert.strictEqual(send.status, 201, 'a quotation sends on the new keys alone');
+        assert.strictEqual(sentMail.length, 1);
+        console.log('  ok  publishable + secret keys alone run the server, quotations included');
+      }
+    );
+
+    global.fetch = realFetch;
+    sb.close();
+  }
+
   console.log('\nserver suite passed');
   process.exit(0);
 })().catch((err) => {

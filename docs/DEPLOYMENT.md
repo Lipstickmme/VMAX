@@ -189,27 +189,38 @@ come next.
    thread. Without it the chat still works, but every message goes through the
    server instead, so a visitor loses their history when they change browser.
 
-4. In Supabase open **Project Settings, API** and copy:
-   - the **Project URL**
-   - the **`anon`** key (public by design: the policies are what protect the data)
-   - the **`service_role`** key (secret: server side only)
+4. In Supabase open **Project Settings, API Keys** and copy:
+   - the **Project URL** (under **Project Settings, Data API**)
+   - the **publishable** key, `sb_publishable_...` (safe in a browser: the RLS
+     policies are what protect the data, not the secrecy of this key)
+   - a **secret** key, `sb_secret_...` (server side only). If there is none
+     under **Secret keys**, press **New secret key** to create one; a project
+     is not given one automatically the way it used to be given `service_role`.
 
 5. In Vercel open **Settings, Environment Variables** and add:
 
    | Name | Value |
    | ---- | ----- |
    | `SUPABASE_URL` | your Project URL |
-   | `SUPABASE_ANON_KEY` | the anon key (or `SUPABASE_PUBLISHABLE_KEY`, see below) |
-   | `SUPABASE_SERVICE_ROLE_KEY` | the service_role key |
+   | `SUPABASE_PUBLISHABLE_KEY` | the `sb_publishable_...` key |
+   | `SUPABASE_SECRET_KEY` | the `sb_secret_...` key |
 
-   **On the browser key, read this before assuming it is set.** Supabase has
-   called it two different things. Projects created under the older scheme have
-   an **anon** key; projects created under the newer API keys scheme have a
-   **publishable** key (`sb_publishable_...`), and the Vercel integration
-   injects that one as `SUPABASE_PUBLISHABLE_KEY`. Both work, along with the
-   `NEXT_PUBLIC_` and `VITE_` spellings of either. If `/admin` says the backend
-   is not connected, it now names the value it is missing and every name it
-   would accept for it.
+   Set each for **Production**, not Preview alone, or your live site will not
+   see them.
+
+   **On the two generations of keys.** Supabase is retiring the legacy `anon`
+   and `service_role` JWTs in early 2027, and new projects are created with
+   publishable and secret keys instead. This site accepts either generation
+   under any of its names, so an older deployment keeps working unchanged:
+
+   | What it is | Names accepted for it |
+   | ---------- | --------------------- |
+   | Browser key | `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_ANON_KEY`, and the `NEXT_PUBLIC_` / `VITE_` spelling of either |
+   | Server key | `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SERVICE_KEY` |
+
+   Set one name per key, not several. If `/admin` says the backend is not
+   connected, it names the value it is missing and every name it would accept
+   for it, and so does `/api/health`.
 
    Vercel's Supabase integration usually adds all three. Check they are present
    rather than adding duplicates. `VITE_` and `NEXT_PUBLIC_` prefixes are accepted
@@ -232,10 +243,16 @@ combinations that are configured but wrong. The second reads one row of every co
 the server uses, so a table created from an older copy of a migration shows up as a
 named missing column here rather than as chat that silently fails to save.
 
-**About the keys.** Use the **`service_role`** key, not `anon`. Row level security is
-on with no policies, so `anon` gets permission denied on every write. The service-role
-key bypasses RLS and must stay server side: never expose it to the browser or put it
-behind a `VITE_` or `NEXT_PUBLIC_` prefix, which are inlined into browser bundles.
+**About the keys.** The server needs the **secret** key (`sb_secret_...`, or legacy
+`service_role`), not the browser one. Row level security is on with no policies for it,
+so the publishable key gets permission denied on every write. The secret key bypasses
+RLS and must stay server side: never expose it to the browser or put it behind a
+`VITE_` or `NEXT_PUBLIC_` prefix, which are inlined into browser bundles.
+
+Without it the server cannot write or verify an admin for itself. Enquiries and
+applications still arrive, because the page files those with the browser key, but
+**replying to mail and previewing or sending a quotation refuse with a 503** until it
+is set, which is what `/api/health` means by `"supabaseServiceRoleKey": false`.
 
 **Unused Postgres variables are ignored.** Supabase also injects `POSTGRES_URL` and
 friends. The app talks to Supabase over its REST API using the two variables above, so
@@ -438,8 +455,8 @@ notifications, so you can work entirely offline. To test notifications locally, 
 | Variable | Required | Purpose |
 | -------- | -------- | ------- |
 | `SUPABASE_URL` | for the database | Project URL (`VITE_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_URL` accepted) |
-| `SUPABASE_ANON_KEY` | for chat and `/admin` | anon key; public by design, sent to the browser |
-| `SUPABASE_SERVICE_ROLE_KEY` | for the database | service_role key; server side only |
+| `SUPABASE_PUBLISHABLE_KEY` | for chat and `/admin` | `sb_publishable_...`; public by design, sent to the browser. `SUPABASE_ANON_KEY` is the legacy name and still works |
+| `SUPABASE_SECRET_KEY` | for the database, mail replies and quotations | `sb_secret_...`; server side only. `SUPABASE_SERVICE_ROLE_KEY` is the legacy name and still works |
 | `RESEND_API_KEY` | for email | Resend API key |
 | `FORM_TO` | for email | Where enquiries and chat land |
 | `FORM_FROM` | for email | Verified sender identity |
