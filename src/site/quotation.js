@@ -177,7 +177,10 @@ function metaBlock(quote, computed) {
   const cells = rows
     .map(([k, v]) =>
       `<tr><td style="padding:2px 12px 2px 0;font:600 10px/1.6 Archivo,Helvetica,Arial,sans-serif;letter-spacing:0.12em;text-transform:uppercase;color:${MUTED};white-space:nowrap">${esc(k)}</td>` +
-      `<td style="padding:2px 0;font:500 13px/1.6 Barlow,Helvetica,Arial,sans-serif;color:${INK}">${esc(v)}</td></tr>`
+      // nowrap: a quotation number or a date is one token, and on a phone the
+      // narrow right-hand column would otherwise break "VMX-Q2601-0001" across
+      // three lines.
+      `<td style="padding:2px 0;font:500 13px/1.6 Barlow,Helvetica,Arial,sans-serif;color:${INK};white-space:nowrap">${esc(v)}</td></tr>`
     )
     .join('');
 
