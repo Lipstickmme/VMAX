@@ -123,7 +123,7 @@ exports.health = async (req, res) => {
     warnings.push(
       'SUPABASE_URL is set but no service-role key is, so the server cannot write to the database itself. '
       + 'Enquiries and applications are covered: the page files those with the browser key, which is what supabase/migrations/0003_public_forms.sql grants. '
-      + 'Not covered: the server-side chat fallback used when anonymous sign-ins are off, and inbound mail. '
+      + 'Not covered: the server-side chat fallback used when anonymous sign-ins are off, inbound mail, and the two things the desk sends through the server rather than writing itself -- replying to mail, and previewing or sending a quotation, which refuse with a 503 until this is set. '
       + `Set one of: ${config.ACCEPTED_NAMES.supabaseServiceRoleKey.join(', ')}.`
     );
   }
