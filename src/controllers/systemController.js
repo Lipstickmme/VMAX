@@ -177,7 +177,12 @@ exports.health = async (req, res) => {
       resendApiKey: Boolean(resend),
       resendWebhookSecret: Boolean(webhook),
       formTo: Boolean(to),
-      formFrom: Boolean(config.formFrom()),
+      // Whether FORM_FROM was actually set, not whether the getter returned
+      // something: it falls back to a shared Resend sandbox address, so this
+      // read true on every deployment ever made, including ones that could not
+      // send at all. `formFromEffective` is what mail would actually go out as.
+      formFrom: Boolean(config.pick('FORM_FROM', 'NOTIFY_FROM')),
+      formFromEffective: config.formFrom(),
       mailboxAddress: Boolean(mailbox),
       forwardTo: Boolean(forward),
     },
