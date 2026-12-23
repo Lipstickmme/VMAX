@@ -951,6 +951,67 @@ async function withApp(env, fn) {
     sb.close();
   }
 
+  /* ---- 20. "I set it and health still says false" ---- */
+  {
+    // The two causes that look identical from a dashboard: a misspelled name,
+    // and an accepted name set to an empty value. Both leave a row on screen
+    // that reads as configured.
+    await withApp(
+      {
+        SUPABASE_URL: 'https://example.supabase.co',
+        SUPABASE_ANON_KEY: 'anon-value',
+        SUPABASE_SERVICE_ROLE_KEY: '',
+        SUPABASE_SECRET_KEY: '',
+        SUPABASE_SERVICE_KEY: '',
+        SUPBASE_SERVICE_ROLE_KEY: 'a real key under a misspelled name',
+        POSTGRES_URL: 'injected by the integration and deliberately unused',
+      },
+      async (base) => {
+        const res = await req(base, 'GET', '/api/health');
+        assert.strictEqual(res.body.config.supabaseServiceRoleKey, false);
+
+        // Which variable each value actually came from.
+        assert.strictEqual(res.body.env.supabaseUrl, 'SUPABASE_URL');
+        assert.strictEqual(res.body.env.supabaseAnonKey, 'SUPABASE_ANON_KEY');
+        assert.strictEqual(res.body.env.supabaseServiceRoleKey, null, 'nothing supplied the server key');
+
+        const stray = res.body.env.unrecognised;
+        assert.ok(stray.includes('SUPBASE_SERVICE_ROLE_KEY'), 'the misspelling is named');
+        assert.ok(stray.includes('SUPABASE_SERVICE_ROLE_KEY'), 'so is the accepted name left empty');
+        assert.ok(!stray.includes('POSTGRES_URL'), 'what the integration injects is not a mistake');
+        assert.ok(
+          res.body.warnings.some((w) => /not read by this server[\s\S]*SUPBASE_SERVICE_ROLE_KEY/.test(w)),
+          'and a warning points straight at it'
+        );
+        console.log('  ok  health names the variable each value came from, and flags near-misses');
+      }
+    );
+
+    // Nothing to report when the names are right: the list must stay quiet, or
+    // it is noise on every healthy deployment. withApp merges into the live
+    // environment and never clears it, so earlier cases in this file leave
+    // their empty names behind; a real deployment would not have them.
+    [
+      'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SERVICE_KEY',
+      'SUPBASE_SERVICE_ROLE_KEY', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'VITE_SUPABASE_ANON_KEY',
+    ].forEach((name) => { delete process.env[name]; });
+
+    await withApp(
+      {
+        SUPABASE_URL: 'https://example.supabase.co',
+        SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_x',
+        SUPABASE_SECRET_KEY: 'sb_secret_x',
+      },
+      async (base) => {
+        const res = await req(base, 'GET', '/api/health');
+        assert.strictEqual(res.body.env.supabaseAnonKey, 'SUPABASE_PUBLISHABLE_KEY');
+        assert.strictEqual(res.body.env.supabaseServiceRoleKey, 'SUPABASE_SECRET_KEY');
+        assert.deepStrictEqual(res.body.env.unrecognised, [], 'a correct deployment reports nothing');
+        console.log('  ok  and says nothing at all when the names are right');
+      }
+    );
+  }
+
   console.log('\nserver suite passed');
   process.exit(0);
 })().catch((err) => {

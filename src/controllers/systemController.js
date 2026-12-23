@@ -59,6 +59,37 @@ const PROBES = [
   },
 ];
 
+/**
+ * Environment variables that look like they were meant for Supabase but are
+ * not names this server reads: a misspelling, or a name from another stack.
+ *
+ * Deliberately fuzzy on the spelling of "supabase" itself, because a typo in
+ * that word is the whole point: a variable named SUPBASE_SERVICE_ROLE_KEY
+ * looks right in a dashboard list and is invisible to the server.
+ */
+const SUPABASE_ISH = /^(sup[a-z]*b[a-z]*se|next_public_sup|vite_sup)/i;
+// Injected by Supabase's own integrations and deliberately unused here, so
+// they are not mistakes and do not belong in the list.
+const KNOWN_UNUSED = /^(postgres|supabase_jwt_secret$|supabase_db_)/i;
+
+function strayNames() {
+  const accepted = new Set(
+    Object.values(config.ACCEPTED_NAMES).flat().map((n) => n.toUpperCase())
+  );
+  return Object.keys(process.env)
+    .filter((name) => {
+      const value = process.env[name];
+      if (!SUPABASE_ISH.test(name) || KNOWN_UNUSED.test(name)) return false;
+      if (accepted.has(name.toUpperCase())) {
+        // An accepted name set to nothing at all is worth reporting too: the
+        // dashboard shows the row, so it reads as configured.
+        return !(value && String(value).trim());
+      }
+      return true;
+    })
+    .sort();
+}
+
 async function probeSchema() {
   const supabase = getSupabase();
   if (!supabase) return null;
@@ -156,6 +187,18 @@ exports.health = async (req, res) => {
 
   // Opt-in: the plain health check stays a pure environment read.
   let schema;
+  // A near-miss is worth saying out loud: the dashboard shows the row, so the
+  // variable reads as set, and the server reads as ignoring it.
+  const strays = strayNames();
+  if (strays.length) {
+    warnings.push(
+      `These environment variables are set but not read by this server: ${strays.join(', ')}. `
+      + 'Either the name is misspelled, or it is set to an empty value. Compare it against the '
+      + 'names under config in this response, which show the variable each value was actually '
+      + 'read from.'
+    );
+  }
+
   if (req.query.probe) {
     const probed = await probeSchema();
     schema = probed ? probed.results : null;
@@ -185,6 +228,18 @@ exports.health = async (req, res) => {
       formFromEffective: config.formFrom(),
       mailboxAddress: Boolean(mailbox),
       forwardTo: Boolean(forward),
+    },
+    // Which environment variable actually supplied each value, and any name
+    // that looks like it was meant to, but is not one this server reads.
+    // Names only, never values. This exists because "I set it and it still
+    // says false" has exactly three causes -- a misspelled name, an empty
+    // value, and a deployment that predates the change -- and from the
+    // outside they are indistinguishable. The first two are answered here.
+    env: {
+      supabaseUrl: config.whichName(...config.ACCEPTED_NAMES.supabaseUrl) || null,
+      supabaseAnonKey: config.whichName(...config.ACCEPTED_NAMES.supabaseAnonKey) || null,
+      supabaseServiceRoleKey: config.whichName(...config.ACCEPTED_NAMES.supabaseServiceRoleKey) || null,
+      unrecognised: strayNames(),
     },
     storage: url && service ? 'supabase' : 'filesystem',
     schema: req.query.probe ? schema || 'supabase not configured' : undefined,

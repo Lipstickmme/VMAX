@@ -21,6 +21,15 @@ const pick = (...names) => {
   return '';
 };
 
+/** Which of these names actually supplied the value, or '' if none did. */
+const whichName = (...names) => {
+  for (const n of names) {
+    const v = process.env[n];
+    if (v && String(v).trim()) return n;
+  }
+  return '';
+};
+
 const supabaseUrl = () =>
   pick('SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'VITE_SUPABASE_URL');
 
@@ -133,6 +142,7 @@ const ACCEPTED_NAMES = {
 module.exports = {
   ACCEPTED_NAMES,
   pick,
+  whichName,
   supabaseUrl,
   supabaseAnonKey,
   supabaseServiceKey,
