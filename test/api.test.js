@@ -797,6 +797,91 @@ async function withApp(env, fn) {
     sb.close();
   }
 
+  /* ---- 18. a signed-in admin is never told to sign in again ---- */
+  {
+    const sb = await mock.start({});
+    const sbUrl = `http://127.0.0.1:${sb.address().port}`;
+    const realFetch = global.fetch;
+
+    const signIn = async (email, password) => {
+      await realFetch(`${sbUrl}/auth/v1/signup`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: mock.ANON_KEY },
+        body: JSON.stringify({ email, password }),
+      });
+      const res = await realFetch(`${sbUrl}/auth/v1/token?grant_type=password`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: mock.ANON_KEY },
+        body: JSON.stringify({ email, password }),
+      });
+      return res.json();
+    };
+    const staff = await signIn('desk@vmax.test', 'pw-desk');
+    sb.db.admins.rows.push({ user_id: staff.user.id, email: staff.user.email });
+
+    const body = {
+      customerName: 'Ada', customerEmail: 'ada@example.com',
+      lineItems: [{ description: 'A loader', quantity: 1, unit_price: 100 }],
+    };
+
+    // The deployment that has no service-role key at all. Everything the desk
+    // reads still works, because the browser reads Supabase itself; only the
+    // server routes are affected, which is exactly why the old message sent
+    // people to check a sign-in that was never the problem.
+    await withApp(
+      { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: mock.ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: '' },
+      async (base) => {
+        for (const path of ['/api/quotations/preview', '/api/quotations/send', '/api/emails/reply']) {
+          const res = await fetch(base + path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staff.access_token}` },
+            body: JSON.stringify(path === '/api/emails/reply'
+              ? { threadId: '11111111-2222-4333-8444-555555555555', body: 'hi' }
+              : body),
+          });
+          const data = await res.json().catch(() => ({}));
+          assert.strictEqual(res.status, 503, `${path} is a server fault, not a refusal`);
+          assert.strictEqual(data.error, 'supabase_not_configured');
+          assert.deepStrictEqual(data.missing, ['supabaseServiceRoleKey'], `${path} names what is missing`);
+          assert.match(data.message, /SUPABASE_SERVICE_ROLE_KEY/, `${path} names the variable to set`);
+          assert.doesNotMatch(
+            data.message,
+            /sign in|Sign in/,
+            `${path} must not tell a signed-in admin to sign in`
+          );
+        }
+        console.log('  ok  a missing service-role key reads as a server fault, naming the variable');
+      }
+    );
+
+    // And a genuine refusal still reads as one.
+    const outsider = await signIn('nosy@example.com', 'pw-nosy');
+    await withApp(
+      { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: mock.ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: mock.SERVICE_KEY },
+      async (base) => {
+        const res = await fetch(base + '/api/quotations/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${outsider.access_token}` },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        assert.strictEqual(res.status, 403);
+        assert.match(data.message, /not on the admin list/);
+        assert.match(data.message, /grant-admin\.sql/, 'and says how to fix it');
+
+        const expired = await fetch(base + '/api/quotations/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer not-a-token' },
+          body: JSON.stringify(body),
+        });
+        assert.strictEqual(expired.status, 401);
+        assert.match((await expired.json()).message, /expired/);
+        console.log('  ok  a real refusal still says which refusal it is');
+      }
+    );
+
+    global.fetch = realFetch;
+    sb.close();
+  }
+
   console.log('\nserver suite passed');
   process.exit(0);
 })().catch((err) => {

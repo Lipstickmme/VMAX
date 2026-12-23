@@ -15,7 +15,7 @@ const notify = require('../utils/notify');
 const quotation = require('../site/quotation');
 const images = require('../site/images');
 const siteSettings = require('../utils/siteSettings');
-const { requireAdmin } = require('../utils/adminAuth');
+const { requireAdmin, explainRefusal } = require('../utils/adminAuth');
 const { getSupabase } = require('../utils/supabase');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -114,10 +114,17 @@ function complain(quote, computed) {
   return null;
 }
 
-async function admin(req, res) {
+async function admin(req, res, activity) {
   const auth = await requireAdmin(req);
   if (!auth.ok) {
-    res.status(auth.status).json({ error: auth.reason, message: 'Sign in as an admin to work with quotations.' });
+    // The reason matters: a missing service-role key is the deployment's
+    // problem, not the signed-in user's, and telling them to sign in again
+    // sends them to the one place that cannot fix it.
+    res.status(auth.status).json({
+      error: auth.reason,
+      missing: auth.missing,
+      message: explainRefusal(auth, activity),
+    });
     return null;
   }
   return auth;
@@ -135,7 +142,7 @@ async function admin(req, res) {
  */
 exports.preview = async (req, res, next) => {
   try {
-    if (!(await admin(req, res))) return undefined;
+    if (!(await admin(req, res, 'preview a quotation'))) return undefined;
 
     const { quote, computed } = fromBody(req.body);
     const problem = complain(quote, computed);
@@ -177,7 +184,7 @@ exports.preview = async (req, res, next) => {
  */
 exports.send = async (req, res, next) => {
   try {
-    if (!(await admin(req, res))) return undefined;
+    if (!(await admin(req, res, 'send a quotation'))) return undefined;
 
     const { quote, computed } = fromBody(req.body);
     const problem = complain(quote, computed);

@@ -11,7 +11,7 @@
 
 const config = require('../utils/config');
 const notify = require('../utils/notify');
-const { requireAdmin } = require('../utils/adminAuth');
+const { requireAdmin, explainRefusal } = require('../utils/adminAuth');
 const { getSupabase } = require('../utils/supabase');
 
 const MAX_BODY = 20000;
@@ -41,7 +41,11 @@ exports.reply = async (req, res, next) => {
   try {
     const auth = await requireAdmin(req);
     if (!auth.ok) {
-      return res.status(auth.status).json({ error: auth.reason, message: 'Sign in as an admin to reply.' });
+      return res.status(auth.status).json({
+        error: auth.reason,
+        missing: auth.missing,
+        message: explainRefusal(auth, 'send a reply'),
+      });
     }
 
     const threadId = String((req.body && req.body.threadId) || '').trim();

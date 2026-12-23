@@ -31,7 +31,15 @@ async function requireAdmin(req) {
   const anonKey = config.supabaseAnonKey();
   const supabase = getSupabase();
   if (!url || !anonKey || !supabase) {
-    return { ok: false, status: 503, reason: 'supabase_not_configured' };
+    // Which value is absent, by the name the server would accept for it. The
+    // three have different fixes, and a caller told only "not configured" has
+    // to guess between them -- or, worse, concludes their own sign-in is at
+    // fault, because this is the same answer as being refused.
+    const missing = [];
+    if (!url) missing.push('supabaseUrl');
+    if (!anonKey) missing.push('supabaseAnonKey');
+    if (!supabase) missing.push('supabaseServiceRoleKey');
+    return { ok: false, status: 503, reason: 'supabase_not_configured', missing };
   }
 
   // Supabase itself validates the signature and expiry; re-implementing that
@@ -65,4 +73,41 @@ async function requireAdmin(req) {
   return { ok: true, user };
 }
 
-module.exports = { requireAdmin };
+/**
+ * Why a caller was refused, in words, for the caller to read.
+ *
+ * Every refusal used to come back as "sign in as an admin", which is true of
+ * exactly two of these. A signed-in admin whose deployment is missing a key
+ * was being told to sign in again, which cannot work and sends them looking in
+ * the wrong place entirely.
+ */
+function explainRefusal(auth, activity) {
+  const what = activity || 'use this';
+  switch (auth.reason) {
+    case 'missing_token':
+      return `No session reached the server. Sign in at /admin, then ${what} again.`;
+    case 'invalid_token':
+      return `Your session has expired. Sign out and back in at /admin, then ${what} again.`;
+    case 'not_an_admin':
+      return 'That account is not on the admin list. Add it by running supabase/grant-admin.sql '
+        + 'with its email address in the Supabase SQL Editor.';
+    case 'auth_unreachable':
+      return 'The server could not reach Supabase to check your session. This is usually brief: try again in a moment.';
+    case 'supabase_not_configured': {
+      const missing = Array.isArray(auth.missing) && auth.missing.length ? auth.missing : ['supabaseServiceRoleKey'];
+      const names = missing
+        .map((value) => {
+          const accepts = config.ACCEPTED_NAMES[value] || [];
+          return accepts.length ? `${value} (set any of: ${accepts.join(', ')})` : value;
+        })
+        .join('; ');
+      return 'This is not your sign-in: the server itself is missing ' + names
+        + '. Set it in the deployment\'s environment variables and redeploy. /api/health lists '
+        + 'everything the server can currently see.';
+    }
+    default:
+      return `Refused: ${auth.reason}.`;
+  }
+}
+
+module.exports = { requireAdmin, explainRefusal };
