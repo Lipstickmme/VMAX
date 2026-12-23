@@ -419,8 +419,13 @@ async function until(check, what, timeout = 10000) {
     assert.deepStrictEqual(sentMail[0].to, ['procurement@example.com']);
     assert.match(sentMail[0].html, /VX-E220 undercarriage set/, 'the mail carries the letterhead document');
     assert.match(sentMail[0].text, /TOTAL: /, 'and a plain-text part');
+    // Filing on the thread happens after the row is marked sent, so waiting on
+    // sent_at is not enough: assert on the filing itself or lose the race.
+    await until(
+      () => sb.db.email_messages.rows.filter((r) => r.direction === 'outbound').length === 1,
+      'the quotation to be filed on the thread'
+    );
     const onThread = sb.db.email_messages.rows.filter((r) => r.direction === 'outbound');
-    assert.strictEqual(onThread.length, 1, 'the quotation is filed on the thread it answers');
     console.log('  ok  the quotation sends on letterhead and lands on the thread');
 
     /* ---------------- no unexpected console errors ---------------- */
