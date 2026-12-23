@@ -64,10 +64,15 @@
     applicationsSource: 'applications',
     sessions: [],
     threads: [],
-    active: { enquiries: null, applications: null, chat: null, email: null },
+    active: { enquiries: null, applications: null, chat: null, email: null, quotations: null },
     messages: [],
     mail: [],
     emailAvailable: true,
+    quotations: [],
+    quotationsAvailable: true,
+    quoteSettings: null,
+    quoteDraft: null,
+    machines: null,
     settings: null,
     effective: null,
     health: null,
@@ -148,6 +153,9 @@
       applications: state.applications.filter((r) => r.status === 'new').length,
       chat: state.sessions.filter((r) => r.status === 'new').length,
       email: state.threads.filter((r) => r.status === 'new').length,
+      // Quotations written but not yet sent: the only state here that is
+      // waiting on someone at the desk rather than on the customer.
+      quotations: state.quotations.filter((r) => !r.sent_at).length,
     };
     document.querySelectorAll('[data-tally]').forEach((node) => {
       const key = node.getAttribute('data-tally');
@@ -297,6 +305,40 @@
     detail.appendChild(facts);
 
     detail.appendChild(el('p', 'admin-message', row.message));
+    detail.appendChild(quoteFromButton({
+      customer_name: row.name,
+      customer_email: row.email,
+      customer_company: row.company,
+      subject: row.service ? `Quotation: ${row.service}` : 'Quotation',
+      enquiry_id: row.id,
+    }));
+  }
+
+  /**
+   * "Quote this": opens the composer already filled in with whoever wrote in.
+   *
+   * Retyping a name and an address off the enquiry beside it is how a
+   * quotation ends up addressed to the wrong person, so the enquiry hands its
+   * own details over instead.
+   */
+  function quoteFromButton(seed) {
+    const wrap = el('div', 'admin-quote-from');
+    const button = el('button', 'admin-quote-secondary', 'Quote this \u203a');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      if (!state.quotationsAvailable) {
+        alertBar('Quotations need supabase/migrations/0004_quotations.sql to have been run.');
+        return;
+      }
+      state.quoteDraft = Object.assign(blankQuote(), seed);
+      state.active.quotations = 'new';
+      state.tab = 'quotations';
+      const pane = $('quotation-detail');
+      if (pane) pane.dataset.builtFor = '';
+      render();
+    });
+    wrap.appendChild(button);
+    return wrap;
   }
 
   function renderApplications() {
@@ -562,6 +604,13 @@
     detail.appendChild(thread);
     thread.scrollTop = thread.scrollHeight;
 
+    detail.appendChild(quoteFromButton({
+      customer_name: row.participant_name || row.participant_email,
+      customer_email: row.participant_email,
+      subject: row.subject ? `Quotation: ${row.subject}` : 'Quotation',
+      thread_id: row.id,
+    }));
+
     const form = el('form', 'admin-reply');
     const box = el('textarea');
     box.rows = 3;
@@ -606,6 +655,562 @@
     });
   }
 
+
+  /* -------------------------------------------------------- quotations --- */
+
+  /**
+   * Quotations: composed here, sent from the server on company letterhead.
+   *
+   * The form is built once per quotation and then left alone. The five-second
+   * poll must never rebuild it: a half-written quotation with twelve priced
+   * lines is the most expensive thing on this page to lose, so the detail pane
+   * is rebuilt only when the selection actually changes.
+   */
+
+  const CURRENCIES = ['GBP', 'USD', 'EUR', 'NGN', 'ZAR'];
+  const SYMBOLS = { GBP: '\u00a3', USD: '$', EUR: '\u20ac', NGN: '\u20a6', ZAR: 'R' };
+
+  function money(amount, currency) {
+    const code = String(currency || 'GBP').toUpperCase();
+    const fixed = (Math.round(Number(amount || 0) * 100) / 100)
+      .toFixed(2)
+      .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return SYMBOLS[code] ? `${SYMBOLS[code]}${fixed}` : `${code} ${fixed}`;
+  }
+
+  const loadQuotations = () =>
+    client.select('quotations', 'select=*&order=created_at.desc&limit=200');
+
+  /** An empty quotation, taking its defaults from the letterhead settings. */
+  function blankQuote() {
+    const q = state.quoteSettings || {};
+    return {
+      id: null,
+      quote_number: null,
+      customer_name: '',
+      customer_email: '',
+      customer_company: '',
+      customer_address: '',
+      subject: 'Quotation',
+      intro: '',
+      line_items: [{ description: '', detail: '', quantity: 1, unit_price: 0 }],
+      currency: q.default_currency || 'GBP',
+      tax_rate: Number(q.default_tax_rate || 0),
+      terms: q.default_terms || '',
+      notes: '',
+      validity_days: 30,
+      status: 'new',
+    };
+  }
+
+  /** The machines list, for pricing a line without retyping the model. */
+  async function loadMachineOptions() {
+    if (state.machines) return state.machines;
+    try {
+      const res = await fetch('/api/machines', { headers: { Accept: 'application/json' } });
+      const data = await res.json();
+      state.machines = (data && data.machines) || [];
+    } catch (err) {
+      state.machines = [];
+    }
+    return state.machines;
+  }
+
+  function renderQuotations() {
+    const list = $('quotation-list');
+    const rows = [];
+
+    const newItem = el('li');
+    const newBtn = el('button', 'admin-row is-new', '+  New quotation');
+    newBtn.type = 'button';
+    newBtn.addEventListener('click', () => {
+      state.active.quotations = 'new';
+      state.quoteDraft = blankQuote();
+      renderQuotations();
+    });
+    newItem.appendChild(newBtn);
+    rows.push(newItem);
+
+    state.quotations.forEach((row) => {
+      rows.push(
+        listRow({
+          id: row.id,
+          title: `${row.quote_number} · ${row.customer_name || ''}`,
+          sub: `${money(row.total, row.currency)}${row.sent_at ? '' : ' · draft'}`,
+          meta: when(row.sent_at || row.created_at),
+          status: row.status,
+          activeId: state.active.quotations,
+          onPick: () => {
+            state.active.quotations = row.id;
+            state.quoteDraft = null;
+            renderQuotations();
+          },
+        })
+      );
+    });
+
+    fill(list, rows, 'No quotations yet.');
+    if (!state.quotationsAvailable) {
+      list.appendChild(el('li', 'admin-empty',
+        'This database has no quotations table, so nothing can be saved. Run supabase/migrations/'
+        + '0004_quotations.sql in the Supabase SQL Editor and reload this page.'));
+    }
+
+    const detail = $('quotation-detail');
+    const id = state.active.quotations;
+
+    // Already showing this quotation: leave the form exactly as it is.
+    if (detail.dataset.builtFor === String(id) && id) return;
+    detail.dataset.builtFor = String(id);
+    detail.textContent = '';
+
+    if (!id) {
+      detail.appendChild(el('p', 'admin-empty',
+        'Pick a quotation to read or re-send it, or start a new one.'));
+      return;
+    }
+
+    const quote = id === 'new'
+      ? (state.quoteDraft || blankQuote())
+      : state.quotations.find((r) => r.id === id);
+    if (!quote) {
+      detail.appendChild(el('p', 'admin-empty', 'That quotation is no longer here.'));
+      return;
+    }
+
+    buildQuotationForm(detail, quote);
+  }
+
+  /**
+   * The composer.
+   *
+   * Totals are shown as you type so the desk can see what the customer will
+   * see, but they are only ever indicative: the server recomputes them from the
+   * lines and what it computes is what is stored and sent.
+   */
+  function buildQuotationForm(detail, quote) {
+    const isNew = !quote.id;
+
+    const head = el('div', 'admin-detail-head');
+    head.appendChild(el('h2', null, isNew ? 'New quotation' : quote.quote_number));
+    if (!isNew) {
+      head.appendChild(
+        statusPicker(quote.status, async (status) => {
+          try {
+            await client.update('quotations', `id=eq.${quote.id}`, { status });
+            quote.status = status;
+            tallies();
+          } catch (err) {
+            alertBar(err.message);
+          }
+        })
+      );
+    }
+    detail.appendChild(head);
+
+    if (!isNew) {
+      detail.appendChild(el('p', 'admin-sub', quote.sent_at
+        ? `Sent to ${quote.sent_to || quote.customer_email} on ${when(quote.sent_at)}. Editing and sending again issues it afresh under the same number.`
+        : 'Draft. Nothing has been sent to the customer yet.'));
+    }
+
+    const form = el('form', 'admin-quote-form');
+    const fields = {};
+
+    const field = (key, label, type, value, opts) => {
+      const wrap = el('div', 'field' + ((opts && opts.wide) ? ' is-wide' : ''));
+      const inputId = `quote-${key}`;
+      const lab = el('label', null, label);
+      lab.htmlFor = inputId;
+      let input;
+      if (type === 'textarea') {
+        input = document.createElement('textarea');
+        input.rows = (opts && opts.rows) || 3;
+      } else if (type === 'select') {
+        input = document.createElement('select');
+        (opts.options || []).forEach((option) => {
+          const node = el('option', null, option);
+          node.value = option;
+          input.appendChild(node);
+        });
+      } else {
+        input = document.createElement('input');
+        input.type = type;
+        if (opts && opts.step) input.step = opts.step;
+        if (opts && opts.min != null) input.min = opts.min;
+      }
+      input.id = inputId;
+      input.name = key;
+      input.value = value == null ? '' : String(value);
+      if (opts && opts.placeholder) input.placeholder = opts.placeholder;
+      fields[key] = input;
+      wrap.appendChild(lab);
+      wrap.appendChild(input);
+      return wrap;
+    };
+
+    const group = (title) => {
+      const section = el('div', 'admin-quote-group');
+      section.appendChild(el('h3', null, title));
+      const grid = el('div', 'admin-quote-grid');
+      section.appendChild(grid);
+      form.appendChild(section);
+      return grid;
+    };
+
+    const who = group('Customer');
+    who.appendChild(field('customerName', 'Name', 'text', quote.customer_name));
+    who.appendChild(field('customerEmail', 'Email', 'email', quote.customer_email));
+    who.appendChild(field('customerCompany', 'Company', 'text', quote.customer_company));
+    who.appendChild(field('customerAddress', 'Address', 'textarea', quote.customer_address, { rows: 2, wide: true }));
+
+    const about = group('Letter');
+    about.appendChild(field('subject', 'Subject', 'text', quote.subject, { wide: true }));
+    about.appendChild(field('intro', 'Opening paragraph', 'textarea', quote.intro, {
+      rows: 3, wide: true, placeholder: 'Thank you for your enquiry. We are pleased to quote as follows.',
+    }));
+
+    /* ------------------------------------------------------------ lines */
+
+    const lines = el('div', 'admin-quote-group');
+    lines.appendChild(el('h3', null, 'Priced lines'));
+    const table = el('div', 'admin-quote-lines');
+    lines.appendChild(table);
+
+    const rows = [];
+    const totalsBar = el('div', 'admin-quote-totals');
+
+    function recalc() {
+      const currency = fields.currency ? fields.currency.value : quote.currency;
+      const rate = Number(fields.taxRate ? fields.taxRate.value : quote.tax_rate) || 0;
+      let subtotal = 0;
+      rows.forEach((row) => {
+        const qty = Number(row.quantity.value) || 0;
+        const unit = Number(row.unitPrice.value) || 0;
+        const amount = Math.round(qty * unit * 100) / 100;
+        subtotal += amount;
+        row.amount.textContent = money(amount, currency);
+      });
+      subtotal = Math.round(subtotal * 100) / 100;
+      const tax = Math.round(subtotal * (rate / 100) * 100) / 100;
+      totalsBar.textContent = '';
+      const put = (k, v, strong) => {
+        const line = el('div', 'row' + (strong ? ' is-total' : ''));
+        line.appendChild(el('span', 'k', k));
+        line.appendChild(el('span', 'v', v));
+        totalsBar.appendChild(line);
+      };
+      put('Subtotal', money(subtotal, currency));
+      if (rate > 0) put(`${rate}% tax`, money(tax, currency));
+      put('Total', money(subtotal + tax, currency), true);
+    }
+
+    function addLine(item) {
+      const row = el('div', 'admin-quote-line');
+      const description = document.createElement('input');
+      description.type = 'text';
+      description.placeholder = 'Machine or service';
+      description.value = (item && item.description) || '';
+      description.setAttribute('aria-label', 'Description');
+
+      const extra = document.createElement('input');
+      extra.type = 'text';
+      extra.placeholder = 'Detail: stock number, hours, condition';
+      extra.value = (item && item.detail) || '';
+      extra.setAttribute('aria-label', 'Detail');
+
+      const quantity = document.createElement('input');
+      quantity.type = 'number';
+      quantity.min = '0';
+      quantity.step = '1';
+      quantity.value = item && item.quantity != null ? item.quantity : 1;
+      quantity.setAttribute('aria-label', 'Quantity');
+
+      const unitPrice = document.createElement('input');
+      unitPrice.type = 'number';
+      unitPrice.min = '0';
+      unitPrice.step = '0.01';
+      unitPrice.value = item && item.unit_price != null ? item.unit_price : 0;
+      unitPrice.setAttribute('aria-label', 'Unit price');
+
+      const amount = el('span', 'amount', money(0, quote.currency));
+
+      const drop = el('button', 'admin-quote-drop', '\u00d7');
+      drop.type = 'button';
+      drop.title = 'Remove this line';
+      drop.setAttribute('aria-label', 'Remove this line');
+
+      const entry = { description, detail: extra, quantity, unitPrice, amount, row };
+      rows.push(entry);
+
+      drop.addEventListener('click', () => {
+        const i = rows.indexOf(entry);
+        if (i >= 0) rows.splice(i, 1);
+        row.remove();
+        if (!rows.length) addLine(null);
+        recalc();
+      });
+      [quantity, unitPrice].forEach((input) => input.addEventListener('input', recalc));
+
+      const top = el('div', 'line-top');
+      top.appendChild(description);
+      top.appendChild(quantity);
+      top.appendChild(unitPrice);
+      top.appendChild(amount);
+      top.appendChild(drop);
+      row.appendChild(top);
+      row.appendChild(extra);
+      table.appendChild(row);
+      recalc();
+      return entry;
+    }
+
+    (Array.isArray(quote.line_items) && quote.line_items.length
+      ? quote.line_items
+      : [{ description: '', detail: '', quantity: 1, unit_price: 0 }]
+    ).forEach(addLine);
+
+    const lineTools = el('div', 'admin-quote-tools');
+    const addBtn = el('button', 'admin-quote-add', '+  Add line');
+    addBtn.type = 'button';
+    addBtn.addEventListener('click', () => addLine(null));
+    lineTools.appendChild(addBtn);
+
+    // Pulling a machine in by name beats retyping a model and a stock number,
+    // which is where a wrong machine on a quotation comes from.
+    const picker = document.createElement('select');
+    picker.className = 'admin-quote-picker';
+    picker.setAttribute('aria-label', 'Add a machine from stock');
+    const first = el('option', null, 'Add from stock\u2026');
+    first.value = '';
+    picker.appendChild(first);
+    loadMachineOptions().then((machines) => {
+      machines.forEach((machine) => {
+        const option = el('option', null, `${machine.name} · ${machine.stock || machine.condition}`);
+        option.value = machine.id;
+        picker.appendChild(option);
+      });
+    });
+    picker.addEventListener('change', () => {
+      const machine = (state.machines || []).find((m) => m.id === picker.value);
+      if (!machine) return;
+      const detailBits = [machine.condition, machine.year, machine.stock ? `Stock ${machine.stock}` : '']
+        .filter(Boolean)
+        .join(' · ');
+      addLine({ description: machine.name, detail: detailBits, quantity: 1, unit_price: 0 });
+      picker.value = '';
+    });
+    lineTools.appendChild(picker);
+    lines.appendChild(lineTools);
+    lines.appendChild(totalsBar);
+    form.appendChild(lines);
+
+    /* ------------------------------------------------------------ terms */
+
+    const money_ = group('Pricing and terms');
+    money_.appendChild(field('currency', 'Currency', 'select', quote.currency, {
+      options: CURRENCIES.indexOf(String(quote.currency || '').toUpperCase()) >= 0
+        ? CURRENCIES
+        : [String(quote.currency || 'GBP').toUpperCase()].concat(CURRENCIES),
+    }));
+    money_.appendChild(field('taxRate', 'Tax rate %', 'number', quote.tax_rate, { step: '0.01', min: 0 }));
+    money_.appendChild(field('validityDays', 'Valid for (days)', 'number', quote.validity_days, { step: '1', min: 1 }));
+    money_.appendChild(field('terms', 'Terms', 'textarea', quote.terms, {
+      rows: 3, wide: true, placeholder: 'Ex-yard. Payment 30 days from invoice. Delivery by arrangement.',
+    }));
+    money_.appendChild(field('notes', 'Notes', 'textarea', quote.notes, { rows: 2, wide: true }));
+
+    fields.currency.addEventListener('change', recalc);
+    fields.taxRate.addEventListener('input', recalc);
+    recalc();
+
+    /* ---------------------------------------------------------- actions */
+
+    const status = el('div', 'form-status');
+    const actions = el('div', 'admin-quote-actions');
+    const saveBtn = el('button', 'admin-quote-secondary', 'Save draft');
+    saveBtn.type = 'button';
+    const previewBtn = el('button', 'admin-quote-secondary', 'Preview letterhead');
+    previewBtn.type = 'button';
+    const sendBtn = el('button', 'btn', quote.sent_at ? 'Send again' : 'Send to customer');
+    sendBtn.type = 'submit';
+    actions.appendChild(saveBtn);
+    actions.appendChild(previewBtn);
+    actions.appendChild(sendBtn);
+    form.appendChild(status);
+    form.appendChild(actions);
+
+    const previewWrap = el('div', 'admin-quote-preview');
+    previewWrap.hidden = true;
+    const frame = document.createElement('iframe');
+    frame.title = 'Quotation preview';
+    frame.setAttribute('sandbox', 'allow-modals');
+    const printBtn = el('button', 'admin-quote-secondary', 'Print / Save as PDF');
+    printBtn.type = 'button';
+    printBtn.addEventListener('click', () => {
+      try {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      } catch (err) {
+        alertBar('This browser would not print the preview. Open the quotation and print the page instead.');
+      }
+    });
+    previewWrap.appendChild(frame);
+    previewWrap.appendChild(printBtn);
+    form.appendChild(previewWrap);
+
+    detail.appendChild(form);
+
+    /** Exactly what the server is asked to render, store and send. */
+    function payload() {
+      return {
+        quotationId: quote.id || undefined,
+        quoteNumber: quote.quote_number || undefined,
+        customerName: fields.customerName.value.trim(),
+        customerEmail: fields.customerEmail.value.trim(),
+        customerCompany: fields.customerCompany.value.trim(),
+        customerAddress: fields.customerAddress.value.trim(),
+        subject: fields.subject.value.trim(),
+        intro: fields.intro.value.trim(),
+        currency: fields.currency.value,
+        taxRate: Number(fields.taxRate.value) || 0,
+        validityDays: Number(fields.validityDays.value) || 30,
+        terms: fields.terms.value.trim(),
+        notes: fields.notes.value.trim(),
+        threadId: quote.thread_id || undefined,
+        enquiryId: quote.enquiry_id || undefined,
+        lineItems: rows.map((row) => ({
+          description: row.description.value.trim(),
+          detail: row.detail.value.trim(),
+          quantity: Number(row.quantity.value) || 0,
+          unit_price: Number(row.unitPrice.value) || 0,
+        })),
+      };
+    }
+
+    function say(message, kind) {
+      status.className = 'form-status' + (kind ? ` ${kind}` : '');
+      status.textContent = message;
+    }
+
+    async function post(path, body) {
+      const token = await client.auth.accessToken();
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || `Failed (${res.status})`);
+      return data;
+    }
+
+    /**
+     * A draft is written straight to the table as the signed-in user, the way
+     * the rest of this page writes. Only sending has to go through the server.
+     */
+    saveBtn.addEventListener('click', async () => {
+      const body = payload();
+      if (!body.customerName) return say('A quotation needs a customer name.', 'bad');
+      saveBtn.disabled = true;
+      say('Saving\u2026');
+      const totalsOf = body.lineItems.reduce((sum, l) => sum + l.quantity * l.unit_price, 0);
+      const subtotal = Math.round(totalsOf * 100) / 100;
+      const tax = Math.round(subtotal * (body.taxRate / 100) * 100) / 100;
+      const record = {
+        customer_name: body.customerName,
+        customer_email: body.customerEmail,
+        customer_company: body.customerCompany || null,
+        customer_address: body.customerAddress || null,
+        subject: body.subject || 'Quotation',
+        intro: body.intro || null,
+        line_items: body.lineItems,
+        currency: body.currency,
+        tax_rate: body.taxRate,
+        subtotal,
+        tax_amount: tax,
+        total: Math.round((subtotal + tax) * 100) / 100,
+        terms: body.terms || null,
+        notes: body.notes || null,
+        validity_days: body.validityDays,
+      };
+      try {
+        if (quote.id) {
+          await client.update('quotations', `id=eq.${quote.id}`, record);
+          Object.assign(quote, record);
+          say('Saved.', 'ok');
+        } else {
+          const created = await client.insert('quotations', record, '*');
+          const row = Array.isArray(created) ? created[0] : created;
+          if (row && row.id) {
+            state.quotations.unshift(row);
+            state.active.quotations = row.id;
+            state.quoteDraft = null;
+            renderQuotations();
+            return;
+          }
+          say('Saved.', 'ok');
+        }
+        await refreshQuotations();
+      } catch (err) {
+        say(err.message, 'bad');
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    previewBtn.addEventListener('click', async () => {
+      previewBtn.disabled = true;
+      say('Rendering\u2026');
+      try {
+        const data = await post('/api/quotations/preview', payload());
+        frame.srcdoc = data.html;
+        previewWrap.hidden = false;
+        say('This is exactly what the customer receives.', 'ok');
+        frame.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch (err) {
+        say(err.message, 'bad');
+      } finally {
+        previewBtn.disabled = false;
+      }
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const body = payload();
+      if (!body.customerEmail) return say('A quotation needs the customer\u2019s email address.', 'bad');
+      if (!window.confirm(`Send this quotation to ${body.customerEmail}?`)) return;
+      sendBtn.disabled = true;
+      say('Sending\u2026');
+      try {
+        const data = await post('/api/quotations/send', body);
+        say(`Sent to ${data.sentTo} as ${data.quoteNumber}.`, 'ok');
+        state.active.quotations = data.quotationId;
+        state.quoteDraft = null;
+        await refreshQuotations();
+        // The saved row is now the truth about this quotation, so rebuild from it.
+        const detailPane = $('quotation-detail');
+        detailPane.dataset.builtFor = '';
+        renderQuotations();
+        alertBar('');
+      } catch (err) {
+        say(err.message, 'bad');
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+  }
+
+  async function refreshQuotations() {
+    if (!state.quotationsAvailable) return;
+    try {
+      state.quotations = (await loadQuotations()) || [];
+    } catch (err) {
+      state.quotationsAvailable = false;
+      state.quotations = [];
+    }
+  }
+
   /* ---------------------------------------------------------- settings --- */
 
   const SETTINGS_FIELDS = [
@@ -621,6 +1226,14 @@
       state.effective = await (await fetch('/api/site', { headers: { Accept: 'application/json' } })).json();
     } catch (err) {
       state.effective = {};
+    }
+    try {
+      const rows = await client.select('quote_settings', 'select=*&id=eq.default&limit=1');
+      state.quoteSettings = rows[0] || {};
+    } catch (err) {
+      // 0004_quotations.sql is optional. Without it a quotation still renders,
+      // carrying only the contact details the site already publishes.
+      state.quoteSettings = null;
     }
     try {
       const rows = await client.select('site_settings', 'select=*&id=eq.default&limit=1');
@@ -703,7 +1316,98 @@
     });
 
     panel.appendChild(form);
+    panel.appendChild(letterheadBlock());
     panel.appendChild(deploymentBlock());
+  }
+
+  /**
+   * The letterhead a quotation is sent on.
+   *
+   * Separate from the contact details above, and stored in its own table,
+   * because GET /api/site serves those publicly and a bank account number must
+   * not be. These values leave the building only inside a quotation.
+   */
+  const LETTERHEAD_FIELDS = [
+    ['legal_name', 'Registered name', 'text', 'As it appears on the certificate of incorporation'],
+    ['reg_number', 'Company number', 'text', ''],
+    ['vat_number', 'VAT number', 'text', ''],
+    ['default_currency', 'Default currency', 'text', 'GBP'],
+    ['default_tax_rate', 'Default tax rate %', 'number', '0'],
+    ['signature_name', 'Signed by', 'text', 'The name at the foot of the letter'],
+    ['signature_role', 'Title', 'text', 'Sales Manager'],
+    ['bank_details', 'Payment details', 'textarea', 'Bank, account name, number, sort code or IBAN'],
+    ['default_terms', 'Standard terms', 'textarea', 'Pre-filled into every new quotation'],
+  ];
+
+  function letterheadBlock() {
+    const wrap = el('section', 'admin-settings-block');
+    wrap.appendChild(el('h2', null, 'Quotation letterhead'));
+    wrap.appendChild(el('p', 'admin-sub',
+      'Printed at the head and foot of every quotation, beside the contact details above. '
+      + 'Nothing here is published on the site.'));
+
+    if (!state.quoteSettings) {
+      wrap.appendChild(el('p', 'admin-empty',
+        'This database has no quote_settings table. Run supabase/migrations/0004_quotations.sql in the '
+        + 'Supabase SQL Editor and reload this page to compose and send quotations.'));
+      return wrap;
+    }
+
+    const form = el('form', 'admin-settings-form');
+    const inputs = {};
+    LETTERHEAD_FIELDS.forEach(([key, label, type, hint]) => {
+      const field = el('div', 'field');
+      const id = `letterhead-${key}`;
+      const lab = el('label', null, label);
+      lab.htmlFor = id;
+      const input = type === 'textarea' ? document.createElement('textarea') : document.createElement('input');
+      if (type === 'textarea') input.rows = 3;
+      else input.type = type;
+      if (type === 'number') { input.step = '0.01'; input.min = '0'; }
+      input.id = id;
+      input.name = key;
+      const stored = state.quoteSettings[key];
+      input.value = stored == null ? '' : String(stored);
+      if (hint) input.placeholder = hint;
+      inputs[key] = input;
+      field.appendChild(lab);
+      field.appendChild(input);
+      form.appendChild(field);
+    });
+
+    const status = el('div', 'form-status');
+    const save = el('button', 'btn', 'Save letterhead');
+    save.type = 'submit';
+    form.appendChild(status);
+    form.appendChild(save);
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      save.disabled = true;
+      status.className = 'form-status';
+      status.textContent = '';
+      const patch = { updated_at: new Date().toISOString() };
+      LETTERHEAD_FIELDS.forEach(([key, , type]) => {
+        const value = inputs[key].value.trim();
+        if (key === 'default_tax_rate') patch[key] = Number(value) || 0;
+        else if (key === 'default_currency') patch[key] = (value || 'GBP').toUpperCase();
+        else patch[key] = value || null;
+      });
+      try {
+        await client.update('quote_settings', 'id=eq.default', patch);
+        state.quoteSettings = Object.assign({}, state.quoteSettings, patch);
+        status.className = 'form-status ok';
+        status.textContent = 'Saved. The next quotation carries these.';
+      } catch (err) {
+        status.className = 'form-status bad';
+        status.textContent = err.message;
+      } finally {
+        save.disabled = false;
+      }
+    });
+
+    wrap.appendChild(form);
+    return wrap;
   }
 
   /**
@@ -757,6 +1461,7 @@
     if (state.tab === 'applications') renderApplications();
     if (state.tab === 'chat') renderChat();
     if (state.tab === 'email') renderEmail();
+    if (state.tab === 'quotations') renderQuotations();
     if (state.tab === 'settings') renderSettings();
     tallies();
   }
@@ -786,6 +1491,7 @@
           state.threads = [];
         }
       }
+      if (state.quotationsAvailable) await refreshQuotations();
       if (state.settings === null && state.settingsEditable) await loadSettings();
       alertBar('');
     } catch (err) {

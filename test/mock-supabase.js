@@ -17,6 +17,9 @@ const SERVICE_KEY = 'service-key';
 
 const uuid = () => crypto.randomUUID();
 
+// Stands in for public.quote_number_seq.
+let quoteSeq = 0;
+
 function schema() {
   return {
     admins: { columns: ['user_id', 'email', 'created_at'], rows: [] },
@@ -75,6 +78,46 @@ function schema() {
       defaults: () => ({ id: uuid(), created_at: new Date().toISOString(), has_attachments: false }),
       notNull: ['thread_id', 'direction', 'from_email', 'to_email'],
       rows: [],
+    },
+    quotations: {
+      columns: [
+        'id', 'created_at', 'updated_at', 'quote_number',
+        'customer_name', 'customer_email', 'customer_company', 'customer_address',
+        'subject', 'intro', 'line_items', 'currency', 'tax_rate', 'subtotal', 'tax_amount', 'total',
+        'terms', 'validity_days', 'notes', 'enquiry_id', 'thread_id',
+        'sent_at', 'sent_to', 'message_id', 'status',
+      ],
+      // The quote_number default in the migration is a sequence, so a number is
+      // handed out per insert here too: a mock that reused one would hide the
+      // very collision the sequence is there to prevent.
+      defaults: () => ({
+        id: uuid(),
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        quote_number: `VMX-Q2401-${String((quoteSeq += 1)).padStart(4, '0')}`,
+        line_items: [],
+        currency: 'GBP',
+        tax_rate: 0,
+        subtotal: 0,
+        tax_amount: 0,
+        total: 0,
+        validity_days: 30,
+        status: 'new',
+      }),
+      notNull: ['customer_name', 'customer_email'],
+      rows: [],
+    },
+    quote_settings: {
+      columns: [
+        'id', 'updated_at', 'legal_name', 'reg_number', 'vat_number', 'bank_details',
+        'default_terms', 'default_tax_rate', 'default_currency', 'signature_name', 'signature_role',
+      ],
+      defaults: () => ({ id: 'default', updated_at: new Date().toISOString() }),
+      rows: [{
+        id: 'default', updated_at: new Date().toISOString(), legal_name: null, reg_number: null,
+        vat_number: null, bank_details: null, default_terms: null, default_tax_rate: 0,
+        default_currency: 'GBP', signature_name: null, signature_role: null,
+      }],
     },
   };
 }

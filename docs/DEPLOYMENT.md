@@ -178,6 +178,8 @@ come next.
    | ---- | ------- |
    | [`supabase/migrations/0001_init.sql`](../supabase/migrations/0001_init.sql) | `admins`, `is_admin()`, `enquiries`, `applications`, `chat_sessions`, `chat_messages`, the activity trigger and the realtime publication |
    | [`supabase/migrations/0002_email.sql`](../supabase/migrations/0002_email.sql) | `email_threads`, `email_messages` (skip if you are not receiving mail) |
+   | [`supabase/migrations/0003_public_forms.sql`](../supabase/migrations/0003_public_forms.sql) | the insert-only grant that lets a visitor's browser file a form when the server holds no service-role key |
+   | [`supabase/migrations/0004_quotations.sql`](../supabase/migrations/0004_quotations.sql) | `quotations`, `quote_settings` and the quotation-number sequence (skip if you do not quote from the desk) |
 
    Everything is behind row level security. `enquiries` has no anon policy at all:
    writes arrive through the API using the service role.
@@ -273,8 +275,18 @@ What the desk does:
   the ones waiting. Type a reply and it appears in the visitor's widget within a few
   seconds. Your first reply also takes the conversation off the automatic responder,
   so the canned answer never talks over you.
-- **Email.** Threads received on your domain (Step 7), read-only, with a mailto link
-  to reply from your own client. The tab is empty until `0002_email.sql` has run.
+- **Email.** Threads received on your domain (Step 7), read as one conversation, with
+  a reply box that sends through Resend and threads onto the customer's own message.
+  The tab is empty until `0002_email.sql` has run.
+- **Quotations.** Priced offers on company letterhead. Fill in the customer, add
+  lines (typing them, or picking a machine out of stock), set the tax rate and how long
+  the prices hold, then **Preview letterhead** to see exactly what the customer gets.
+  **Send to customer** mails it and files it; the preview also prints, and
+  "Save as PDF" in the print dialog gives you the PDF. An enquiry or a mail thread has
+  a **Quote this** button that opens the composer already addressed. Put your
+  registration number, VAT number, bank details and the name that signs the letter in
+  **Settings, Quotation letterhead**. The tab needs `0004_quotations.sql`, and sending
+  needs Resend (Step 6).
 
 The page refreshes itself every few seconds while it is the visible tab.
 
@@ -435,6 +447,8 @@ notifications, so you can work entirely offline. To test notifications locally, 
 | `RESEND_WEBHOOK_SECRET` | for inbound | Webhook signing secret; endpoint is closed without it |
 | `MAILBOX_ADDRESS` | for inbound | The address that receives mail |
 | `FORWARD_TO` | for inbound | Where received mail is forwarded. No default: unset means nothing is forwarded |
+| `SITE_URL` | for the quotation logo | This deployment's own origin, e.g. `https://vmaxmachineltd.com`. A logo only loads in a mail client from an absolute URL; without this a quotation prints its typeset wordmark instead. Vercel's own `VERCEL_URL` is read as a fallback |
+| `COMPANY_NAME` | no | The name on the letterhead and beside the sending address (default `VMAX Machine Ltd`) |
 | `NOTIFY_WEBHOOK_URL` | no | Slack / Discord / desk webhook |
 | `DATA_DIR` | no | Override local file storage path |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` | no | API rate limiting (default 60000 / 30) |

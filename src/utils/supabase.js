@@ -80,6 +80,37 @@ function getSupabase() {
       return res.json();
     },
 
+    /** Update rows matching `query`. */
+    async patch(table, query, patch) {
+      const res = await fetch(`${base}/${table}${query ? `?${query}` : ''}`, {
+        method: 'PATCH',
+        headers: { ...headers, Prefer: 'return=minimal' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        throw new Error(`supabase patch ${table} failed: ${res.status} ${await res.text().catch(() => '')}`);
+      }
+      return true;
+    },
+
+    /**
+     * Update and return the rows as they now stand.
+     *
+     * An empty array means nothing matched, which is how a caller tells "no
+     * such row" apart from "updated", something a minimal PATCH cannot say.
+     */
+    async patchReturning(table, query, patch) {
+      const res = await fetch(`${base}/${table}${query ? `?${query}` : ''}`, {
+        method: 'PATCH',
+        headers: { ...headers, Prefer: 'return=representation' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        throw new Error(`supabase patch ${table} failed: ${res.status} ${await res.text().catch(() => '')}`);
+      }
+      return res.json();
+    },
+
     async select(table, query = '') {
       const res = await fetch(`${base}/${table}${query ? `?${query}` : ''}`, { headers });
       if (!res.ok) {

@@ -36,7 +36,7 @@ function defaultFrom() {
  * reply land inside the recipient's existing conversation rather than opening a
  * fresh one beside it.
  *
- * @param {{to?:string, from?:string, subject:string, text:string, replyTo?:string, headers?:object}} opts
+ * @param {{to?:string, from?:string, subject:string, text:string, html?:string|false, replyTo?:string, headers?:object, attachments?:Array<object>}} opts
  * @returns {Promise<{ok: boolean, id?: string, error?: string}>}
  */
 async function send(opts) {
@@ -55,11 +55,16 @@ async function send(opts) {
   // The monospace block suits the machine-formatted notifications this started
   // out serving. A message written by a person should not arrive looking like a
   // log line, and a text-only mail also scores better with spam filters, so
-  // `html: false` sends without an HTML part at all.
-  if (opts.html !== false) {
+  // `html: false` sends without an HTML part at all. A string is sent as the
+  // HTML part exactly as given, which is how a quotation arrives on letterhead
+  // rather than as a wall of monospace.
+  if (typeof opts.html === 'string' && opts.html.trim()) {
+    payload.html = opts.html;
+  } else if (opts.html !== false) {
     payload.html = `<pre style="font:14px/1.6 ui-monospace,monospace;white-space:pre-wrap">${escapeHtml(opts.text)}</pre>`;
   }
   if (opts.replyTo) payload.reply_to = opts.replyTo;
+  if (Array.isArray(opts.attachments) && opts.attachments.length) payload.attachments = opts.attachments;
   if (opts.headers && Object.keys(opts.headers).length) payload.headers = opts.headers;
 
   try {

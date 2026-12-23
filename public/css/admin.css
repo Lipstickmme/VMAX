@@ -511,3 +511,178 @@
 @media (max-width: 720px) {
   .admin-deployment .row { grid-template-columns: 1fr; }
 }
+
+/* Quotations ------------------------------------------------------------
+   The composer is a form the desk spends real time in, so it is laid out as
+   grouped fields rather than as a single column, and the priced lines are a
+   table-shaped grid that collapses to stacked rows on a narrow screen. */
+
+.admin-row.is-new {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.admin-row.is-new:hover { color: var(--ink); }
+
+.admin-quote-from { margin-top: 20px; }
+
+.admin-quote-form { margin-top: 20px; }
+
+.admin-quote-group { margin-top: 24px; }
+.admin-quote-group:first-child { margin-top: 10px; }
+.admin-quote-group h3 {
+  margin: 0 0 12px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+  font-weight: 600;
+}
+
+.admin-quote-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.admin-quote-grid .field { display: grid; gap: 6px; min-width: 0; }
+.admin-quote-grid .field.is-wide { grid-column: 1 / -1; }
+.admin-quote-grid label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.admin-quote-form input,
+.admin-quote-form textarea,
+.admin-quote-form select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 400 14px/1.5 var(--font-body);
+}
+.admin-quote-form textarea { resize: vertical; }
+.admin-quote-form input:focus,
+.admin-quote-form textarea:focus,
+.admin-quote-form select:focus { outline: none; border-color: var(--accent-2); }
+
+/* Priced lines */
+
+.admin-quote-lines { display: grid; gap: 10px; }
+.admin-quote-line {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+.admin-quote-line .line-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 120px 110px 32px;
+  gap: 8px;
+  align-items: center;
+}
+.admin-quote-line .amount {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  text-align: right;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.admin-quote-drop {
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.admin-quote-drop:hover { color: var(--ink); border-color: var(--ink); }
+
+.admin-quote-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  align-items: center;
+}
+.admin-quote-add,
+.admin-quote-secondary {
+  padding: 9px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--pill, 999px);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.admin-quote-add:hover,
+.admin-quote-secondary:hover { border-color: var(--ink); background: var(--panel-2); }
+.admin-quote-add[disabled],
+.admin-quote-secondary[disabled] { opacity: 0.55; cursor: default; }
+.admin-quote-picker { max-width: 280px; }
+
+.admin-quote-totals {
+  margin-top: 16px;
+  margin-left: auto;
+  width: min(320px, 100%);
+  display: grid;
+  gap: 4px;
+}
+.admin-quote-totals .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.admin-quote-totals .row.is-total {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 2px solid var(--ink);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 15px;
+}
+.admin-quote-totals .v { font-family: var(--font-mono); }
+
+.admin-quote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 20px;
+}
+.admin-quote-form .form-status { min-height: 20px; font-size: 13.5px; margin-top: 18px; }
+.admin-quote-form .form-status.ok { color: #1d7a4c; }
+.admin-quote-form .form-status.bad { color: #c0392b; }
+
+/* Preview: the document itself, in a frame, printable from here. */
+.admin-quote-preview { margin-top: 20px; display: grid; gap: 12px; justify-items: start; }
+.admin-quote-preview iframe {
+  width: 100%;
+  height: 70vh;
+  min-height: 420px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+@media (max-width: 860px) {
+  .admin-quote-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-quote-line .line-top { grid-template-columns: minmax(0, 1fr) 70px 100px; }
+  .admin-quote-line .amount { grid-column: 1 / -2; text-align: left; }
+}

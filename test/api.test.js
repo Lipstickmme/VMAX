@@ -617,6 +617,186 @@ async function withApp(env, fn) {
     sb.close();
   }
 
+  /* ---- 17. quoting from the desk, on letterhead ---- */
+  {
+    const sb = await mock.start({});
+    const sbUrl = `http://127.0.0.1:${sb.address().port}`;
+
+    const realFetch = global.fetch;
+    const sentMail = [];
+    global.fetch = async (url, init) => {
+      if (String(url).startsWith('https://api.resend.com/')) {
+        sentMail.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ id: 'resend-q1' }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return realFetch(url, init);
+    };
+
+    const signIn = async (email, password) => {
+      await realFetch(`${sbUrl}/auth/v1/signup`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: mock.ANON_KEY },
+        body: JSON.stringify({ email, password }),
+      });
+      const res = await realFetch(`${sbUrl}/auth/v1/token?grant_type=password`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: mock.ANON_KEY },
+        body: JSON.stringify({ email, password }),
+      });
+      return res.json();
+    };
+
+    const staff = await signIn('desk@vmax.test', 'pw-desk');
+    const outsider = await signIn('nosy@example.com', 'pw-nosy');
+    sb.db.admins.rows.push({ user_id: staff.user.id, email: staff.user.email });
+
+    Object.assign(sb.db.quote_settings.rows[0], {
+      legal_name: 'VMAX Machine Limited',
+      reg_number: '09876543',
+      vat_number: 'GB123456789',
+      bank_details: 'Bank of Plant\nAccount 1234 5678',
+      signature_name: 'R. Odili',
+      signature_role: 'Sales Manager',
+    });
+
+    await withApp(
+      {
+        SUPABASE_URL: sbUrl, SUPABASE_SERVICE_ROLE_KEY: mock.SERVICE_KEY, SUPABASE_ANON_KEY: mock.ANON_KEY,
+        RESEND_API_KEY: 'test-key', MAILBOX_ADDRESS: 'contact@vmax.test', SITE_URL: 'https://vmax.test',
+      },
+      async (base) => {
+        const call = (path, token, payload) => fetch(base + path, {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' },
+            token ? { Authorization: `Bearer ${token}` } : {}),
+          body: JSON.stringify(payload),
+        });
+
+        const quote = {
+          customerName: 'Ada Nwosu',
+          customerEmail: 'ada@example.com',
+          customerCompany: 'Nwosu Civils',
+          subject: 'Two wheel loaders',
+          intro: 'Thank you for your enquiry.',
+          currency: 'GBP',
+          taxRate: 20,
+          validityDays: 14,
+          terms: 'Ex-yard. Payment 30 days.',
+          lineItems: [
+            { description: 'Caterpillar 950 GC', detail: 'Stock VMX-5107', quantity: 2, unit_price: 112500 },
+            { description: 'Delivery', detail: '', quantity: 1, unit_price: 950 },
+          ],
+        };
+
+        const anon = await call('/api/quotations/send', null, quote);
+        assert.strictEqual(anon.status, 401, 'an unauthenticated caller cannot quote as the company');
+        assert.strictEqual(sentMail.length, 0);
+        console.log('  ok  quoting without a session is refused');
+
+        const nonAdmin = await call('/api/quotations/send', outsider.access_token, quote);
+        assert.strictEqual(nonAdmin.status, 403, 'a signed-in non-admin cannot quote either');
+        assert.strictEqual(sb.db.quotations.rows.length, 0, 'and nothing was saved on their behalf');
+        console.log('  ok  a signed-in non-admin is refused');
+
+        const noLines = await call('/api/quotations/send', staff.access_token,
+          Object.assign({}, quote, { lineItems: [] }));
+        assert.strictEqual(noLines.status, 422);
+        console.log('  ok  a quotation with no priced lines is rejected');
+
+        const noEmail = await call('/api/quotations/send', staff.access_token,
+          Object.assign({}, quote, { customerEmail: 'not-an-address' }));
+        assert.strictEqual(noEmail.status, 422);
+        assert.strictEqual(sentMail.length, 0);
+        console.log('  ok  a quotation with no valid address is rejected before sending');
+
+        /* The preview renders the document without storing or sending it. */
+        const previewRes = await call('/api/quotations/preview', staff.access_token, quote);
+        assert.strictEqual(previewRes.status, 200);
+        const preview = await previewRes.json();
+        assert.strictEqual(sb.db.quotations.rows.length, 0, 'a preview stores nothing');
+        assert.strictEqual(sentMail.length, 0, 'and sends nothing');
+        // 2 x 112,500 + 950 = 225,950, plus 20% = 271,140.
+        assert.strictEqual(preview.totals.subtotal, 225950);
+        assert.strictEqual(preview.totals.taxAmount, 45190);
+        assert.strictEqual(preview.totals.total, 271140);
+        assert.match(preview.html, /225,950\.00/, 'the subtotal is printed as money');
+        assert.match(preview.html, /Ada Nwosu/);
+        assert.match(preview.html, /Company no\. 09876543/, 'the letterhead carries the registration');
+        assert.match(preview.html, /https:\/\/vmax\.test\/assets\/brand\//, 'the logo is absolute, so it loads in a mail client');
+        assert.match(preview.text, /TOTAL: £271,140\.00/);
+        console.log('  ok  the preview renders the letterhead and the arithmetic');
+
+        /* Sending: stored, mailed, then marked sent. */
+        const sendRes = await call('/api/quotations/send', staff.access_token, quote);
+        const sent = await sendRes.json().catch(() => ({}));
+        assert.strictEqual(sendRes.status, 201, JSON.stringify(sent));
+        assert.strictEqual(sentMail.length, 1);
+        assert.deepStrictEqual(sentMail[0].to, ['ada@example.com']);
+        assert.strictEqual(sentMail[0].from, 'VMAX Machine Ltd <contact@vmax.test>');
+        assert.match(sentMail[0].subject, /^Two wheel loaders · VMX-Q/);
+        assert.match(sentMail[0].html, /Caterpillar 950 GC/, 'the mail carries the letterhead document');
+        assert.match(sentMail[0].text, /TOTAL: £271,140\.00/, 'and a text part for clients that want one');
+
+        const row = sb.db.quotations.rows[0];
+        assert.ok(row, 'the quotation is on file');
+        assert.strictEqual(row.customer_email, 'ada@example.com');
+        assert.strictEqual(Number(row.total), 271140, 'the server stored what it computed, not what was posted');
+        assert.strictEqual(row.sent_to, 'ada@example.com');
+        assert.ok(row.sent_at, 'and is marked sent only after Resend accepted it');
+        assert.strictEqual(row.message_id, 'resend-q1');
+        assert.strictEqual(sent.quoteNumber, row.quote_number);
+        console.log('  ok  a quotation sends on letterhead and is filed with its number');
+
+        /* A posted total is never believed. */
+        await call('/api/quotations/send', staff.access_token,
+          Object.assign({}, quote, { total: 1, subtotal: 1, taxAmount: 0 }));
+        const second = sb.db.quotations.rows[1];
+        assert.strictEqual(Number(second.total), 271140, 'totals come from the lines, never from the browser');
+        assert.notStrictEqual(second.quote_number, row.quote_number, 'each quotation takes its own number');
+        console.log('  ok  totals are recomputed server side and numbers are not reused');
+
+        /* Quoting onto a mail thread files it on that conversation. */
+        const thread = {
+          id: '22222222-3333-4444-8555-666666666666',
+          created_at: new Date().toISOString(), last_message_at: new Date().toISOString(),
+          subject: 'Two wheel loaders', participant_email: 'ada@example.com', status: 'new',
+        };
+        sb.db.email_threads.rows.push(thread);
+        sb.db.email_messages.rows.push({
+          id: 'bbbbbbbb-3333-4444-8555-666666666666', created_at: new Date().toISOString(),
+          thread_id: thread.id, direction: 'inbound', from_email: 'ada@example.com',
+          to_email: 'contact@vmax.test', message_id: '<ada-2@example.com>', has_attachments: false,
+        });
+
+        const threaded = await call('/api/quotations/send', staff.access_token,
+          Object.assign({}, quote, { threadId: thread.id }));
+        assert.strictEqual(threaded.status, 201);
+        assert.strictEqual(sentMail[sentMail.length - 1].headers['In-Reply-To'], '<ada-2@example.com>');
+        const filed = sb.db.email_messages.rows.filter((r) => r.direction === 'outbound');
+        assert.strictEqual(filed.length, 1, 'the quotation is filed on the conversation it answers');
+        assert.match(filed[0].body_html, /Caterpillar 950 GC/);
+        console.log('  ok  a quotation sent onto a thread is threaded and filed there');
+
+        /* Re-sending an existing quotation keeps its number. */
+        const again = await call('/api/quotations/send', staff.access_token,
+          Object.assign({}, quote, { quotationId: row.id, intro: 'Revised as discussed.' }));
+        assert.strictEqual(again.status, 201);
+        const reissued = await again.json();
+        assert.strictEqual(reissued.quoteNumber, row.quote_number, 'a re-send keeps the number it was issued under');
+        assert.strictEqual(sb.db.quotations.rows[0].intro, 'Revised as discussed.');
+        console.log('  ok  re-sending edits the quotation in place under the same number');
+
+        const gone = await call('/api/quotations/send', staff.access_token,
+          Object.assign({}, quote, { quotationId: '99999999-3333-4444-8555-666666666666' }));
+        assert.strictEqual(gone.status, 404);
+        console.log('  ok  re-sending a quotation that does not exist is a 404');
+      }
+    );
+
+    global.fetch = realFetch;
+    sb.close();
+  }
+
   console.log('\nserver suite passed');
   process.exit(0);
 })().catch((err) => {

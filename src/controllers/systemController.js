@@ -41,6 +41,22 @@ const PROBES = [
     migration: '0002_email.sql',
     neededWhen: () => Boolean(config.mailboxAddress()),
   },
+  // From 0004_quotations.sql. Quoting is optional, so these are reported and
+  // never counted as a fault: a desk that does not quote never creates them.
+  {
+    table: 'quotations',
+    columns: 'id,created_at,quote_number,customer_name,customer_email,line_items,currency,total,status',
+    migration: '0004_quotations.sql',
+    optional: true,
+    neededWhen: () => false,
+  },
+  {
+    table: 'quote_settings',
+    columns: 'id,legal_name,reg_number,vat_number,bank_details,default_terms,default_currency',
+    migration: '0004_quotations.sql',
+    optional: true,
+    neededWhen: () => false,
+  },
 ];
 
 async function probeSchema() {

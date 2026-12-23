@@ -71,6 +71,23 @@ const forwardTo = () => pick('FORWARD_TO');
  */
 const companyName = () => pick('COMPANY_NAME', 'STUDIO_NAME') || 'VMAX Machine Ltd';
 
+/**
+ * Where this deployment answers, as an absolute origin.
+ *
+ * Needed because a logo only reaches a mail client as an absolute URL: a
+ * quotation sent with `/assets/brand/vmaxlogo.png` in it shows a broken image
+ * in every inbox. Vercel injects its own hostname without a scheme, so one is
+ * put back. With none of these set the quotation prints its typeset wordmark
+ * instead, which needs no hosting at all.
+ */
+const siteUrl = () => {
+  const explicit = pick('SITE_URL', 'PUBLIC_SITE_URL', 'NEXT_PUBLIC_SITE_URL', 'VITE_SITE_URL');
+  const host = explicit || pick('VERCEL_PROJECT_PRODUCTION_URL', 'VERCEL_URL');
+  if (!host) return '';
+  const withScheme = /^https?:\/\//i.test(host) ? host : `https://${host}`;
+  return withScheme.replace(/\/+$/, '');
+};
+
 /** Bare address out of "Name <a@b.c>". */
 function parseAddress(value) {
   const raw = String(value || '').trim();
@@ -126,6 +143,7 @@ module.exports = {
   mailboxAddress,
   forwardTo,
   companyName,
+  siteUrl,
   // Kept as an alias so an existing deployment that still sets STUDIO_NAME
   // and any caller reading `studioName` keeps working unchanged.
   studioName: companyName,

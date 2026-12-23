@@ -19,5 +19,6 @@ router.use('/contact', require('./contact'));
 router.use('/applications', require('./applications'));
 router.use('/chat', require('./chat'));
 router.use('/emails', require('./emails'));
+router.use('/quotations', require('./quotations'));
 
 module.exports = router;

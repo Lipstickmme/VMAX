@@ -35,6 +35,16 @@ async function until(check, what, timeout = 10000) {
     subject: thread.subject, body_text: 'Please confirm the deadline for the tender return.',
     has_attachments: false,
   });
+  Object.assign(sb.db.quote_settings.rows[0], {
+    legal_name: 'VMAX Machine Limited',
+    reg_number: '09876543',
+    bank_details: 'Bank of Plant\nAccount 1234 5678',
+    default_terms: 'Ex-yard. Payment 30 days from invoice.',
+    default_tax_rate: 20,
+    default_currency: 'GBP',
+    signature_name: 'R. Odili',
+    signature_role: 'Sales Manager',
+  });
   const sbUrl = `http://127.0.0.1:${sb.address().port}`;
   sb.createUser('desk@vmaxmachineltd.com', 'studio-password', { admin: true });
   sb.createUser('nobody@vmaxmachineltd.com', 'outsider-password');
@@ -43,6 +53,21 @@ async function until(check, what, timeout = 10000) {
   process.env.SUPABASE_ANON_KEY = mock.ANON_KEY;
   process.env.SUPABASE_SERVICE_ROLE_KEY = mock.SERVICE_KEY;
   process.env.CHAT_NOTIFY = 'off';
+
+  // Resend, stubbed in the server's own process: the suite must never send mail.
+  const sentMail = [];
+  const realFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    if (String(url).startsWith('https://api.resend.com/')) {
+      sentMail.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ id: 'resend-browser-1' }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return realFetch(url, init);
+  };
+  process.env.RESEND_API_KEY = 'test-key';
+  process.env.MAILBOX_ADDRESS = 'contact@vmaxmachineltd.com';
 
   const app = require(ROOT + '/src/app');
   const site = await new Promise((r) => {
@@ -347,6 +372,56 @@ async function until(check, what, timeout = 10000) {
     await staff.waitForSelector('#email-detail .admin-thread .admin-bubble');
     assert.match(await staff.textContent('#email-detail .admin-bubble p'), /deadline for the tender return/);
     console.log('  ok  studio mail reads as a thread');
+
+    /* ---------------- quoting from a mail thread ---------------- */
+
+    // "Quote this" on the open thread: the composer should arrive addressed,
+    // which is the whole point of the button.
+    await staff.click('#email-detail .admin-quote-secondary');
+    await staff.waitForSelector('#quotation-detail .admin-quote-form', { timeout: 10000 });
+    assert.strictEqual(await staff.inputValue('#quote-customerEmail'), 'procurement@example.com');
+    assert.strictEqual(await staff.inputValue('#quote-taxRate'), '20', 'the letterhead default tax rate');
+    assert.match(await staff.inputValue('#quote-terms'), /Ex-yard/, 'the standard terms');
+    console.log('  ok  a mail thread opens a quotation already addressed');
+
+    const firstLine = staff.locator('.admin-quote-line').first();
+    await firstLine.locator('input[aria-label="Description"]').fill('VX-E220 undercarriage set');
+    await firstLine.locator('input[aria-label="Detail"]').fill('Track chains, rollers and idlers');
+    await firstLine.locator('input[aria-label="Quantity"]').fill('2');
+    await firstLine.locator('input[aria-label="Unit price"]').fill('4250');
+    await staff.waitForFunction(
+      () => /10,200\.00/.test(document.querySelector('.admin-quote-totals .is-total').textContent),
+      null,
+      { timeout: 10000 }
+    );
+    console.log('  ok  the running total follows the priced lines');
+
+    // The preview renders the document itself, and stores nothing.
+    await staff.click('#quotation-detail .admin-quote-form button:text("Preview letterhead")');
+    await staff.waitForSelector('.admin-quote-preview:not([hidden]) iframe', { timeout: 10000 });
+    const sheet = staff.frameLocator('.admin-quote-preview iframe');
+    await sheet.locator('text=VX-E220 undercarriage set').first().waitFor({ timeout: 10000 });
+    const previewed = await sheet.locator('body').innerText();
+    assert.match(previewed, /10,200\.00/, 'the preview shows the total');
+    assert.match(previewed, /Company no\. 09876543/, 'and the letterhead');
+    assert.strictEqual(sb.db.quotations.rows.length, 0, 'previewing stores nothing');
+    console.log('  ok  the letterhead preview renders without storing anything');
+
+    // Sending: saved, mailed, threaded onto the conversation it answers.
+    staff.once('dialog', (dialog) => dialog.accept());
+    await staff.click('#quotation-detail .admin-quote-form button[type="submit"]');
+    await until(() => sentMail.length === 1, 'the quotation to be sent');
+    await until(() => sb.db.quotations.rows.length === 1 && sb.db.quotations.rows[0].sent_at,
+      'the quotation to be filed as sent');
+    const quoted = sb.db.quotations.rows[0];
+    assert.strictEqual(quoted.customer_email, 'procurement@example.com');
+    assert.strictEqual(Number(quoted.total), 10200, 'the stored total is the one the server computed');
+    assert.deepStrictEqual(sentMail[0].to, ['procurement@example.com']);
+    assert.match(sentMail[0].html, /VX-E220 undercarriage set/, 'the mail carries the letterhead document');
+    assert.match(sentMail[0].text, /TOTAL: /, 'and a plain-text part');
+    const onThread = sb.db.email_messages.rows.filter((r) => r.direction === 'outbound');
+    assert.strictEqual(onThread.length, 1, 'the quotation is filed on the thread it answers');
+    console.log('  ok  the quotation sends on letterhead and lands on the thread');
 
     /* ---------------- no unexpected console errors ---------------- */
     const expected = [/fonts\.googleapis\.com/, /grant_type=password/, /favicon/];

@@ -776,7 +776,7 @@ const adminContent = `
       <form class="admin-card" id="login-form" novalidate>
         <span class="eyebrow">VMAX / Desk</span>
         <h1>Staff sign in.</h1>
-        <p class="admin-note" id="login-note">Enquiries, applications, live chat and mail in one place.</p>
+        <p class="admin-note" id="login-note">Enquiries, applications, live chat, mail and quotations in one place.</p>
         <div class="field"><label for="login-email">Email</label><input type="email" id="login-email" name="email" autocomplete="username" required /></div>
         <div class="field"><label for="login-password">Password</label><input type="password" id="login-password" name="password" autocomplete="current-password" required /></div>
         <div class="err" id="login-error" role="alert"></div>
@@ -802,6 +802,7 @@ const adminContent = `
         <button type="button" class="admin-tab" role="tab" data-tab="applications" aria-selected="false">Applications<span class="tally" data-tally="applications">0</span></button>
         <button type="button" class="admin-tab" role="tab" data-tab="chat" aria-selected="false">Live chat<span class="tally" data-tally="chat">0</span></button>
         <button type="button" class="admin-tab" role="tab" data-tab="email" aria-selected="false">Email<span class="tally" data-tally="email">0</span></button>
+        <button type="button" class="admin-tab" role="tab" data-tab="quotations" aria-selected="false">Quotations<span class="tally" data-tally="quotations">0</span></button>
         <button type="button" class="admin-tab" role="tab" data-tab="settings" aria-selected="false">Settings</button>
       </nav>
 
@@ -835,6 +836,13 @@ const adminContent = `
             <div class="admin-detail" id="email-detail"><p class="admin-empty">Pick a thread to read it.</p></div>
           </div>
         </section>
+        <section class="admin-panel" data-panel="quotations" hidden>
+          <div class="admin-split">
+            <ul class="admin-list" id="quotation-list"><li class="admin-empty">Loading&hellip;</li></ul>
+            <div class="admin-detail" id="quotation-detail"><p class="admin-empty">Loading&hellip;</p></div>
+          </div>
+        </section>
+
         <section class="admin-panel" data-panel="settings" hidden>
           <div class="admin-settings" id="settings-panel"><p class="admin-empty">Loading&hellip;</p></div>
         </section>
