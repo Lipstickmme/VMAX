@@ -110,7 +110,17 @@ function totals(lineItems, taxRate) {
 function mark(options) {
   const logo = options && options.logoUrl;
   if (logo) {
-    return `<img src="${esc(logo)}" alt="${esc(options.companyName)}" width="150" style="display:block;border:0;height:auto;width:150px;max-width:150px" />`;
+    // Gmail and Outlook block remote images until the reader asks for them, so
+    // the blocked state is the common one, not the exception. The type styling
+    // is on the <img> itself: alt text inherits it, so a letterhead whose logo
+    // never loads still reads as the company's name set in its own face rather
+    // than as six words of browser default beside a torn-paper icon.
+    return (
+      `<img src="${esc(logo)}" alt="${esc(options.companyName)}" width="150" ` +
+      `style="display:block;border:0;height:auto;width:150px;max-width:150px;` +
+      `font:800 20px/1.2 Archivo,'Helvetica Neue',Helvetica,Arial,sans-serif;` +
+      `letter-spacing:-0.02em;color:${INK};text-decoration:none" />`
+    );
   }
   return (
     `<div style="font:800 30px/1 Archivo,'Helvetica Neue',Helvetica,Arial,sans-serif;letter-spacing:-0.02em;color:${INK}">` +
