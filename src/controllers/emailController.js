@@ -103,7 +103,11 @@ exports.reply = async (req, res, next) => {
       return res.status(502).json({
         error: 'send_failed',
         reason: sent.error,
-        message: 'Resend would not accept the reply. Check RESEND_API_KEY and that FORM_FROM is on a verified domain.',
+        detail: sent.detail || undefined,
+        message: sent.detail
+          ? `The reply was not sent. Resend says: "${sent.detail}". The usual cause is a sending address `
+            + 'on a domain that is not verified at resend.com/domains.'
+          : 'Resend would not accept the reply. Check RESEND_API_KEY and that FORM_FROM is on a verified domain.',
       });
     }
 

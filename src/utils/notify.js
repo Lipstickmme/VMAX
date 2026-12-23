@@ -76,14 +76,25 @@ async function send(opts) {
     const text = await res.text().catch(() => '');
     if (!res.ok) {
       console.warn('[vmax] notify email failed:', res.status, text);
-      return { ok: false, error: `resend_${res.status}` };
+      // Resend says precisely what is wrong -- which domain is unverified,
+      // which address a test key may write to -- and that sentence used to go
+      // to a server log nobody reading the error could see. It carries no
+      // secret: the key is never echoed back.
+      let detail = '';
+      try {
+        const body = JSON.parse(text);
+        detail = String(body.message || body.error || '').trim();
+      } catch (e) {
+        detail = String(text || '').slice(0, 300).trim();
+      }
+      return { ok: false, error: `resend_${res.status}`, status: res.status, detail };
     }
     let id;
     try { id = JSON.parse(text).id; } catch (e) { /* id is a bonus, not a requirement */ }
     return { ok: true, id };
   } catch (err) {
     console.warn('[vmax] notify email error:', err.message);
-    return { ok: false, error: err.message };
+    return { ok: false, error: err.message, detail: err.message };
   }
 }
 

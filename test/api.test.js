@@ -1012,6 +1012,97 @@ async function withApp(env, fn) {
     );
   }
 
+  /* ---- 21. when Resend refuses, say what Resend said ---- */
+  {
+    const sb = await mock.start({});
+    const sbUrl = `http://127.0.0.1:${sb.address().port}`;
+    const realFetch = global.fetch;
+
+    const staff = await (async () => {
+      await realFetch(`${sbUrl}/auth/v1/signup`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: mock.ANON_KEY },
+        body: JSON.stringify({ email: 'desk@vmax.test', password: 'pw' }),
+      });
+      return (await realFetch(`${sbUrl}/auth/v1/token?grant_type=password`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: mock.ANON_KEY },
+        body: JSON.stringify({ email: 'desk@vmax.test', password: 'pw' }),
+      })).json();
+    })();
+    sb.db.admins.rows.push({ user_id: staff.user.id, email: staff.user.email });
+
+    // The refusal a real account hits first: a sending domain that is not
+    // verified, so Resend will only deliver to the signup address.
+    let refusal = {
+      status: 403,
+      body: {
+        statusCode: 403,
+        name: 'validation_error',
+        message: 'You can only send testing emails to your own email address (owner@example.com). '
+          + 'To send emails to other recipients, please verify a domain at resend.com/domains',
+      },
+    };
+    global.fetch = async (url, init) => {
+      if (String(url).startsWith('https://api.resend.com/')) {
+        return new Response(JSON.stringify(refusal.body), {
+          status: refusal.status, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return realFetch(url, init);
+    };
+
+    await withApp(
+      {
+        SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: mock.ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: mock.SERVICE_KEY,
+        RESEND_API_KEY: 'test-key', FORM_FROM: 'VMAX Machine Ltd <contact@vmaxmachineltd.com>',
+        MAILBOX_ADDRESS: '',
+      },
+      async (base) => {
+        const send = (payload) => fetch(base + '/api/quotations/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staff.access_token}` },
+          body: JSON.stringify(payload),
+        });
+        const quote = {
+          customerName: 'Ada', customerEmail: 'ada@example.com',
+          lineItems: [{ description: 'A loader', quantity: 1, unit_price: 112500 }],
+        };
+
+        const res = await send(quote);
+        const data = await res.json();
+        assert.strictEqual(res.status, 502);
+        assert.strictEqual(data.error, 'send_failed');
+        assert.match(data.message, /verify a domain at resend\.com\/domains/,
+          'Resend\'s own sentence reaches the desk');
+        assert.match(data.message, /contact@vmaxmachineltd\.com/, 'and the address it was sent from');
+        assert.match(data.message, /^The quotation is saved as VMX-Q/, 'and the quotation is not lost');
+
+        // Saved despite the failure, and NOT marked sent: a quotation that did
+        // not leave must never read as one that did.
+        assert.strictEqual(sb.db.quotations.rows.length, 1);
+        assert.strictEqual(sb.db.quotations.rows[0].sent_at, undefined, 'not marked sent');
+        assert.strictEqual(data.quoteNumber, sb.db.quotations.rows[0].quote_number);
+        console.log('  ok  an unverified domain is reported in Resend\'s own words, quotation kept');
+
+        // A bad key reads as a bad key, not as a domain problem.
+        refusal = { status: 401, body: { message: 'API key is invalid' } };
+        const bad = await send(quote);
+        assert.match((await bad.json()).message, /API key is invalid/);
+        console.log('  ok  an invalid key says so');
+
+        // And a malformed sender is a third, different answer.
+        refusal = { status: 422, body: { message: 'Invalid `from` field. The email address needs to follow the `email@example.com` format' } };
+        const malformed = await send(quote);
+        const mj = await malformed.json();
+        assert.match(mj.message, /Invalid `from` field/);
+        assert.match(mj.message, /FORM_FROM/, 'and names the variable to correct');
+        console.log('  ok  a malformed sender names FORM_FROM');
+      }
+    );
+
+    global.fetch = realFetch;
+    sb.close();
+  }
+
   console.log('\nserver suite passed');
   process.exit(0);
 })().catch((err) => {

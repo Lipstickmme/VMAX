@@ -104,6 +104,39 @@ function fromBody(body) {
   };
 }
 
+/**
+ * Why Resend refused, in the words it used.
+ *
+ * The generic "check your key and your domain" covers four different faults
+ * with four different fixes, and Resend has already said which one it is.
+ * Passing its sentence through turns a hunt through the dashboard into one
+ * line that names the domain or the address at fault.
+ */
+function explainSendFailure(sent, from) {
+  const detail = String(sent.detail || '').trim();
+  const address = config.parseAddress(from).email || from;
+
+  if (sent.error === 'no_api_key') {
+    return 'This deployment has no RESEND_API_KEY, so nothing can leave it. Set one from resend.com, then redeploy.';
+  }
+  if (sent.status === 401 || sent.status === 403) {
+    const base = detail ? `Resend says: "${detail}"` : 'Resend refused the request.';
+    return `${base} The usual cause is that the sending address (${address}) is on a domain that is not `
+      + 'verified in Resend. Until a domain is verified, Resend only delivers to the address the account '
+      + 'was signed up with, so a quotation to a customer is refused. Verify the domain at '
+      + 'resend.com/domains and set FORM_FROM to an address on it.';
+  }
+  if (sent.status === 422) {
+    return (detail ? `Resend says: "${detail}"` : 'Resend rejected the message as invalid.')
+      + ` The sending address is ${address}; check FORM_FROM is a real address, optionally as `
+      + '"Name <address>".';
+  }
+  if (sent.status === 429) {
+    return 'Resend is rate limiting this account. The quotation is saved: send it again shortly.';
+  }
+  return detail ? `Resend says: "${detail}"` : `Resend refused it (${sent.error}).`;
+}
+
 /** What has to be true before anything is rendered or sent. */
 function complain(quote, computed) {
   if (!quote.customer_name) return { error: 'no_customer', message: 'A quotation needs a customer name.' };
@@ -262,10 +295,10 @@ exports.send = async (req, res, next) => {
       return res.status(502).json({
         error: 'send_failed',
         reason: sent.error,
+        detail: sent.detail || undefined,
         quotationId: row.id,
         quoteNumber: row.quote_number,
-        message:
-          'The quotation is saved but Resend would not accept it. Check RESEND_API_KEY and that the sending address is on a verified domain.',
+        message: `The quotation is saved as ${row.quote_number} but was not sent. ${explainSendFailure(sent, from)}`,
       });
     }
 
